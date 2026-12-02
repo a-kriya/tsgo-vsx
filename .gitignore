@@ -1,0 +1,5 @@
+.work/
+upstream/
+node_modules/
+*.vsix
+.DS_Store

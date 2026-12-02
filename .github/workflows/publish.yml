@@ -1,0 +1,166 @@
+name: Publish to Open VSX
+
+# Builds Microsoft's TypeScript 7 extension from its upstream release tag and
+# publishes it to Open VSX under our own extension ID. See README.md.
+
+on:
+  schedule:
+    - cron: "23 6 * * *" # daily; the check job exits early when nothing is new
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Upstream tag to build, e.g. vscode-typescript/v1.0.2 (default: newest)"
+        required: false
+        type: string
+      dry_run:
+        description: "Build and upload the VSIX files as an artifact, but do not publish"
+        required: false
+        type: boolean
+        default: false
+      force:
+        description: "Build even if this version is already fully published"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The Open VSX extension ID is <OVSX_NAMESPACE>.<OVSX_NAME>. The namespace
+  # must match its registered case exactly, or trusted publishing is refused.
+  OVSX_NAMESPACE: kriya
+  OVSX_NAME: tsgo
+  OVSX_CLI_VERSION: "1.4.0"
+
+jobs:
+  check:
+    name: Check for a new upstream release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - id: check
+        run: node scripts/check.mjs
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          FORCE: ${{ inputs.force }}
+
+  build:
+    name: Build ${{ needs.check.outputs.tag }}
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # This job runs upstream's build scripts, so it gets no secrets, no
+    # publishing rights and no stored git credentials.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out microsoft/TypeScript at the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: microsoft/TypeScript
+          ref: refs/tags/${{ needs.check.outputs.tag }}
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: upstream/package.json
+      - name: Install upstream dependencies
+        working-directory: upstream
+        run: npm ci
+      - name: Rewrite the extension ID and remove telemetry
+        run: node scripts/prepare.mjs upstream/packages/vscode-typescript
+      - name: Package with upstream's release task
+        working-directory: upstream
+        run: npx hereby vscode-typescript:release --forRelease --vscodeTypescriptRelease
+      - name: Verify the VSIX files
+        run: node scripts/verify-vsix.mjs upstream/built/vsix "$VERSION"
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vsix
+          path: upstream/built/vsix/*.vsix
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish ${{ needs.check.outputs.version }} to Open VSX
+    needs: [check, build]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # lets Open VSX verify this workflow for trusted publishing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vsix
+          path: vsix
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Publish
+        env:
+          # Only needed until a trusted publisher is registered on Open VSX;
+          # delete the secret afterwards and this step switches to OIDC.
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(vsix/*.vsix)
+          if [ "${#files[@]}" -ne 9 ]; then
+            echo "::error::Expected 9 VSIX files, found ${#files[@]}."
+            exit 1
+          fi
+
+          auth=()
+          if [ -n "${OVSX_PAT:-}" ]; then
+            echo "Publishing with the OVSX_PAT access token."
+          else
+            echo "No OVSX_PAT secret is set; publishing with trusted publishing (OIDC)."
+            unset OVSX_PAT
+            auth=(--trusted-publishing)
+          fi
+
+          for file in "${files[@]}"; do
+            echo "::group::$file"
+            npx --yes "ovsx@$OVSX_CLI_VERSION" publish "$file" --skip-duplicate "${auth[@]}"
+            echo "::endgroup::"
+          done
+
+  keepalive:
+    # GitHub pauses scheduled workflows in repositories with no activity for 60
+    # days, and this repository gets no commits when it publishes. Re-enabling
+    # the workflow counts as activity and keeps the schedule running.
+    name: Keep the schedule alive
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
