@@ -35,7 +35,7 @@ const upstreamDisplayName = packageJson.displayName;
 
 packageJson.publisher = namespace;
 packageJson.name = name;
-packageJson.displayName = `${upstreamDisplayName} (unofficial Open VSX build)`;
+packageJson.displayName = `${upstreamDisplayName} (unofficial)`;
 packageJson.license = "Apache-2.0";
 packageJson.homepage = repoUrl;
 packageJson.bugs = { url: `${repoUrl}/issues` };
