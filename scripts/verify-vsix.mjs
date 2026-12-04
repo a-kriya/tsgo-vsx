@@ -1,20 +1,20 @@
 // Checks every built VSIX before it may be published. Fails the build unless:
 //   - there is exactly one VSIX per expected target platform
-//   - each carries our extension ID, the expected version, its target platform
-//     and a license
+//   - each carries our extension ID, the expected version, its target platform,
+//     a license and this repo as its repository
 //   - each contains the compiler binary for its platform
 //   - no JavaScript in it contains a telemetry key or a Microsoft telemetry or
 //     experimentation endpoint
 //
 // Usage: node scripts/verify-vsix.mjs <directory of .vsix files> <expected version>
-// Env:   OVSX_NAMESPACE, OVSX_NAME
+// Env:   OVSX_NAMESPACE, OVSX_NAME, GITHUB_REPOSITORY (owner/repo of this repo)
 //
 // Needs `unzip` on PATH (present on GitHub's runners and on macOS).
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fail, requireEnv, TARGETS } from "./lib.mjs";
+import { fail, repoUrl, requireEnv, TARGETS } from "./lib.mjs";
 
 const [dir, expectedVersion] = process.argv.slice(2);
 if (!dir || !expectedVersion) {
@@ -22,6 +22,7 @@ if (!dir || !expectedVersion) {
 }
 const namespace = requireEnv("OVSX_NAMESPACE");
 const name = requireEnv("OVSX_NAME");
+const expectedRepoUrl = repoUrl();
 
 // Strings that only appear when a reporting library or its key is bundled.
 // The hostnames were taken from an unmodified upstream build of 1.0.2.
@@ -69,6 +70,7 @@ for (const file of files) {
     expectEqual(problem, "package.json name", packageJson.name, name);
     expectEqual(problem, "package.json version", packageJson.version, expectedVersion);
     expectEqual(problem, "package.json license", packageJson.license, "Apache-2.0");
+    expectEqual(problem, "package.json repository", packageJson.repository?.url, expectedRepoUrl);
     if (!/unofficial/i.test(packageJson.displayName ?? "")) {
         problem(`display name ${JSON.stringify(packageJson.displayName)} does not say this is an unofficial build`);
     }

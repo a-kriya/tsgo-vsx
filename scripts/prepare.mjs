@@ -2,6 +2,7 @@
 // release task packages it:
 //   - publishes under our Open VSX ID instead of TypeScriptTeam.native-preview
 //   - declares the license (Open VSX rejects uploads without one)
+//   - points the repository, homepage and issue links at this repo
 //   - removes telemetry and the experimentation service
 //   - marks the README and display name as an unofficial build
 //
@@ -14,7 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fail, requireEnv, warn } from "./lib.mjs";
+import { fail, repoUrl as getRepoUrl, requireEnv, warn } from "./lib.mjs";
 
 const extensionDir = process.argv[2] && path.resolve(process.argv[2]);
 if (!extensionDir || !fs.existsSync(path.join(extensionDir, "package.json"))) {
@@ -23,7 +24,7 @@ if (!extensionDir || !fs.existsSync(path.join(extensionDir, "package.json"))) {
 
 const namespace = requireEnv("OVSX_NAMESPACE");
 const name = requireEnv("OVSX_NAME");
-const repoUrl = `${process.env.GITHUB_SERVER_URL || "https://github.com"}/${requireEnv("GITHUB_REPOSITORY")}`;
+const repoUrl = getRepoUrl();
 const stubsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "stubs");
 
 // --- package.json -----------------------------------------------------------
@@ -37,6 +38,9 @@ packageJson.publisher = namespace;
 packageJson.name = name;
 packageJson.displayName = `${upstreamDisplayName} (unofficial)`;
 packageJson.license = "Apache-2.0";
+// The registry's repository link comes from this field. Upstream's value
+// would make the listing link to Microsoft's repository.
+packageJson.repository = { type: "git", url: repoUrl };
 packageJson.homepage = repoUrl;
 packageJson.bugs = { url: `${repoUrl}/issues` };
 

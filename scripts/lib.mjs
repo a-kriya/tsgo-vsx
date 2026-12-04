@@ -25,6 +25,11 @@ export function requireEnv(name) {
     return value;
 }
 
+/** URL of the repository that builds this extension, from GITHUB_REPOSITORY (owner/repo). */
+export function repoUrl() {
+    return `${process.env.GITHUB_SERVER_URL || "https://github.com"}/${requireEnv("GITHUB_REPOSITORY")}`;
+}
+
 /** Prints an error (as a GitHub Actions annotation when in CI) and exits. */
 export function fail(message) {
     console.error(process.env.GITHUB_ACTIONS ? `::error::${message}` : `error: ${message}`);
